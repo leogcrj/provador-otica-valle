@@ -364,7 +364,7 @@ function render(src, lm, mirror, still) {
   } else if (++lost > 8) sm = null;
   if (sm) {
     const W = sm.W * .98 * S.scale;
-    drawTemples(W);
+    // drawTemples(W); // hastes desenhadas desligadas a pedido
     ctx.save(); ctx.translate(sm.x, sm.y); ctx.rotate(sm.ang); ctx.translate(sm.yaw * W * .04 + S.dx * W * .09, S.dy * W * .09); ctx.scale(1 - Math.min(.35, Math.abs(sm.yaw) * .45), 1);
     drawFrame(ctx, FRAMES[S.frame], COLORS[S.color], W, S.sun); ctx.restore();
   }
