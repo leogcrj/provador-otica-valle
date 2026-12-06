@@ -119,6 +119,7 @@ input[type=range]{width:100%;accent-color:var(--acc);height:32px}
         <button class="btn" id="flipH">⇆ Espelhar</button>
         <button class="btn" id="flipV">⇅ Virar de cabeça</button>
         <button class="btn" id="delF">Remover foto</button>
+        <button class="btn pri" id="eraseBtn" style="grid-column:1/-1">Borracha: apagar sobras</button>
       </div>
       <label class="row">Endireitar<input type="range" id="fine" min="-12" max="12" step="0.5" value="0"></label>
       <label class="row">Limpar fundo<input type="range" id="tol" min="0" max="100" step="1" value="35"></label>
@@ -132,6 +133,19 @@ input[type=range]{width:100%;accent-color:var(--acc);height:32px}
   </section>
 </main>
 
+<div class="sheet" id="eraser" role="dialog" aria-modal="true" aria-label="Borracha">
+  <div class="box">
+    <h2>Borracha <small>passe o dedo no que quer apagar</small></h2>
+    <canvas id="erCv" style="width:100%;touch-action:none;border-radius:12px;background:repeating-conic-gradient(#ddd 0 25%,#fff 0 50%) 0 0/20px 20px;cursor:crosshair"></canvas>
+    <label class="row">Pincel<input type="range" id="erSize" min="4" max="60" value="18"></label>
+    <div class="acts">
+      <button class="btn" id="erUndo">Desfazer</button>
+      <button class="btn" id="erReset">Recomeçar</button>
+      <button class="btn pri" id="erDone" style="grid-column:1/-1">Pronto</button>
+    </div>
+    <p class="msg">Dica: use a borracha por último. Se girar ou mexer no “Limpar fundo” depois, as marcas da borracha se perdem.</p>
+  </div>
+</div>
 <div class="sheet" id="sheet" role="dialog" aria-modal="true" aria-label="Resultado">
   <div class="box">
     <div id="media"></div>
@@ -340,6 +354,18 @@ $('#flipH').onclick = () => { const f = cur(); if (f.src) { f.flipH = !f.flipH; 
 $('#flipV').onclick = () => { const f = cur(); if (f.src) { f.flipV = !f.flipV; upd(); } };
 $('#fine').oninput = e => { const f = cur(); if (f.src) { f.fine = +e.target.value; upd(); } };
 $('#tol').oninput = e => { const f = cur(); if (f.src) { f.tol = tolOf(+e.target.value); upd(); } };
+/* borracha */
+const erCv = $('#erCv'), erCtx = erCv.getContext('2d'); let erUndo = [], erBase = null, erDown = false, erLast = null;
+$('#eraseBtn').onclick = () => { const f = cur(); if (!f.src) return; erBase = f.img; erCv.width = f.img.width; erCv.height = f.img.height; erCtx.globalCompositeOperation = 'source-over'; erCtx.drawImage(f.img, 0, 0); erUndo = []; $('#eraser').classList.add('on'); };
+const erPt = e => { const r = erCv.getBoundingClientRect(); return { x: (e.clientX - r.left) / r.width * erCv.width, y: (e.clientY - r.top) / r.height * erCv.height }; };
+const erLive = () => { const f = cur(); const o = document.createElement('canvas'); o.width = erCv.width; o.height = erCv.height; o.getContext('2d').drawImage(erCv, 0, 0); f.img = o; thumbs(); redrawStill(); };
+function erStroke(a, b) { const r = +$('#erSize').value * erCv.width / Math.max(1, erCv.clientWidth); erCtx.globalCompositeOperation = 'destination-out'; erCtx.lineCap = 'round'; erCtx.lineWidth = r; erCtx.beginPath(); erCtx.moveTo(a.x, a.y); erCtx.lineTo(b.x, b.y); erCtx.stroke(); }
+erCv.onpointerdown = e => { erCv.setPointerCapture(e.pointerId); erUndo.push(erCtx.getImageData(0, 0, erCv.width, erCv.height)); if (erUndo.length > 30) erUndo.shift(); erDown = true; erLast = erPt(e); erStroke(erLast, erLast); };
+erCv.onpointermove = e => { if (!erDown) return; const p = erPt(e); erStroke(erLast, p); erLast = p; };
+erCv.onpointerup = erCv.onpointercancel = () => { if (erDown) { erDown = false; erLive(); } };
+$('#erUndo').onclick = () => { const d = erUndo.pop(); if (d) { erCtx.putImageData(d, 0, 0); erLive(); } };
+$('#erReset').onclick = () => { erCtx.globalCompositeOperation = 'source-over'; erCtx.clearRect(0, 0, erCv.width, erCv.height); erCtx.drawImage(erBase, 0, 0); erUndo = []; erLive(); };
+$('#erDone').onclick = () => { $('#eraser').classList.remove('on'); erLive(); };
 $('#delF').onclick = () => { const f = cur(); if (!f.src) return; FRAMES.splice(S.frame, 1); S.frame = 0; buildRail(); refresh(); };
 
 /* ---------- IA + render ---------- */
