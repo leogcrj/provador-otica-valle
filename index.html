@@ -109,6 +109,7 @@ input[type=range]{width:100%;accent-color:var(--acc);height:32px}
       <h2>Ajuste</h2>
       <label class="row">Tamanho<input type="range" id="size" min="0.8" max="1.25" step="0.01" value="1"></label>
       <label class="row">Altura<input type="range" id="dy" min="-1" max="1" step="0.02" value="0"></label>
+      <label class="row">Lateral<input type="range" id="dx" min="-1" max="1" step="0.02" value="0"></label>
       <label class="tog"><input type="checkbox" id="sun"> Lente solar</label>
     </div>
     <div id="editBox" hidden style="display:grid;gap:8px">
@@ -119,7 +120,7 @@ input[type=range]{width:100%;accent-color:var(--acc);height:32px}
         <button class="btn" id="flipV">⇅ Virar de cabeça</button>
         <button class="btn" id="delF">Remover foto</button>
       </div>
-      <label class="row">Inclinação<input type="range" id="fine" min="-45" max="45" step="0.5" value="0"></label>
+      <label class="row">Endireitar<input type="range" id="fine" min="-12" max="12" step="0.5" value="0"></label>
       <label class="row">Limpar fundo<input type="range" id="tol" min="0" max="100" step="1" value="35"></label>
     </div>
     <div class="acts">
@@ -188,7 +189,7 @@ const COLORS = [
   { name: 'Vinho', fill: '#76192f', sw: '#76192f' },
   { name: 'Azul', fill: '#1d3a8a', sw: '#1d3a8a' }
 ];
-const S = { frame: 0, color: 0, scale: 1, dy: 0, sun: false };
+const S = { frame: 0, color: 0, scale: 1, dy: 0, dx: 0, sun: false };
 
 function paint(c, col, W) {
   if (col.pattern) { const p = c.createPattern(turtle, 'repeat'); p.setTransform && p.setTransform(new DOMMatrix().scale(Math.max(.4, W / 600))); return p; }
@@ -255,6 +256,7 @@ sws.innerHTML = COLORS.map((c, i) => `<button class="sw" data-i="${i}" title="${
 sws.querySelectorAll('.sw').forEach(el => el.onclick = () => { S.color = +el.dataset.i; refresh(); });
 $('#size').oninput = e => { S.scale = +e.target.value; redrawStill(); };
 $('#dy').oninput = e => { S.dy = +e.target.value; redrawStill(); };
+$('#dx').oninput = e => { S.dx = +e.target.value; redrawStill(); };
 $('#sun').onchange = e => { S.sun = e.target.checked; refresh(); };
 
 function choice() { const f = FRAMES[S.frame]; return f.img ? f.name : `${f.name} (${f.ref}, ${COLORS[S.color].name}${S.sun ? ', lente solar' : ''})`; }
@@ -274,16 +276,34 @@ const tolOf = v => 8 + v * .9; // distância de cor aceita como fundo
 function keyBg(src, tol) {
   const c = document.createElement('canvas'); c.width = src.width; c.height = src.height;
   const g = c.getContext('2d'); g.drawImage(src, 0, 0);
-  const d = g.getImageData(0, 0, c.width, c.height), p = d.data, W = c.width, H = c.height, soft = 22;
-  // cor do fundo = mediana das bordas da foto
+  const d = g.getImageData(0, 0, c.width, c.height), p = d.data, W = c.width, H = c.height, N = W * H, soft = 22;
+  // 1. cor do fundo = mediana das bordas
   const rs = [], gs = [], bs = [], push = (x, y) => { const i = (y * W + x) * 4; rs.push(p[i]); gs.push(p[i + 1]); bs.push(p[i + 2]); };
   for (let x = 0; x < W; x += 3) { push(x, 0); push(x, H - 1); push(x, 2); push(x, H - 3); }
   for (let y = 0; y < H; y += 3) { push(0, y); push(W - 1, y); push(2, y); push(W - 3, y); }
   const med = a => a.sort((m, n) => m - n)[a.length >> 1], br = med(rs), bgc = med(gs), bb = med(bs);
-  for (let i = 0; i < p.length; i += 4) {
-    const dist = Math.max(Math.abs(p[i] - br), Math.abs(p[i + 1] - bgc), Math.abs(p[i + 2] - bb));
-    if (dist < tol) p[i + 3] = 0; else if (dist < tol + soft) p[i + 3] = Math.min(p[i + 3], (dist - tol) / soft * 255);
+  const dist = new Float32Array(N);
+  for (let q = 0; q < N; q++) { const i = q * 4; dist[q] = Math.max(Math.abs(p[i] - br), Math.abs(p[i + 1] - bgc), Math.abs(p[i + 2] - bb)); }
+  // 2. fundo = tudo parecido com o fundo e ligado às bordas; depois, buracos grandes (as lentes)
+  const isBg = new Uint8Array(N), lim = tol + soft, st = new Int32Array(N);
+  const fill = (seeds, mark) => { let n = 0, top = 0; for (const q of seeds) if (!isBg[q] && dist[q] < lim) { isBg[q] = mark; st[top++] = q; }
+    while (top) { const q = st[--top]; n++; const x = q % W; for (const v of [q - 1, q + 1, q - W, q + W]) { if (v < 0 || v >= N || (v === q - 1 && x === 0) || (v === q + 1 && x === W - 1)) continue; if (!isBg[v] && dist[v] < lim) { isBg[v] = mark; st[top++] = v; } } } return n; };
+  const border = []; for (let x = 0; x < W; x++) border.push(x, (H - 1) * W + x); for (let y = 0; y < H; y++) border.push(y * W, y * W + W - 1);
+  fill(border, 1);
+  for (let q = 0; q < N; q++) if (!isBg[q] && dist[q] < tol) { const n = fill([q], 2); if (n < N * .004) { for (let v = 0; v < N; v++) if (isBg[v] === 2) isBg[v] = 3; } else for (let v = 0; v < N; v++) if (isBg[v] === 2) isBg[v] = 1; }
+  for (let q = 0; q < N; q++) { if (isBg[q] === 3) isBg[q] = 0; if (isBg[q] === 1) p[q * 4 + 3] = dist[q] < tol ? 0 : Math.min(p[q * 4 + 3], (dist[q] - tol) / soft * 255); }
+  // 3. tira sujeira: manchas soltas pequenas
+  const seen = new Uint8Array(N), comp = [];
+  for (let q = 0; q < N; q++) if (!seen[q] && p[q * 4 + 3] > 40) {
+    const list = []; let top = 0; st[top++] = q; seen[q] = 1;
+    while (top) { const u = st[--top]; list.push(u); const x = u % W; for (const v of [u - 1, u + 1, u - W, u + W]) { if (v < 0 || v >= N || (v === u - 1 && x === 0) || (v === u + 1 && x === W - 1)) continue; if (!seen[v] && p[v * 4 + 3] > 40) { seen[v] = 1; st[top++] = v; } } }
+    comp.push(list);
   }
+  const big = Math.max(0, ...comp.map(l => l.length));
+  for (const l of comp) if (l.length < big * .03) for (const u of l) p[u * 4 + 3] = 0;
+  // cor média da armação (para desenhar as hastes)
+  let R = 0, G = 0, B = 0, n = 0; for (let q = 0; q < N; q++) if (p[q * 4 + 3] > 200) { R += p[q * 4]; G += p[q * 4 + 1]; B += p[q * 4 + 2]; n++; }
+  c.tint = n ? `rgb(${R / n | 0},${G / n | 0},${B / n | 0})` : '#222';
   g.putImageData(d, 0, 0); return c;
 }
 function processFrame(f) {
@@ -296,7 +316,7 @@ function processFrame(f) {
   if (x1 <= x0 || y1 <= y0) { x0 = y0 = 0; x1 = c.width; y1 = c.height; }
   const o = document.createElement('canvas'); o.width = x1 - x0; o.height = y1 - y0;
   o.getContext('2d').drawImage(c, x0, y0, o.width, o.height, 0, 0, o.width, o.height);
-  f.img = o;
+  f.img = o; f.tint = k.tint;
 }
 function addFrame(file) {
   const img = new Image();
@@ -334,19 +354,35 @@ function render(src, lm, mirror, still) {
     lost = 0;
     const P = i => ({ x: (mirror ? 1 - lm[i].x : lm[i].x) * w, y: lm[i].y * h });
     let a = P(33), b = P(263); if (a.x > b.x) [a, b] = [b, a];
-    const n = P(168), l = P(234), r = P(454), no = P(1);
+    const n = P(168), l = P(234), r = P(454), no = P(1), e1 = P(127), e2 = P(356);
     const tg = { x: (a.x + b.x) / 2 * .7 + n.x * .3, y: (a.y + b.y) / 2 * .7 + n.y * .3, W: Math.hypot(r.x - l.x, r.y - l.y), ang: Math.atan2(b.y - a.y, b.x - a.x) };
     const dl = Math.hypot(no.x - l.x, no.y - l.y), dr = Math.hypot(no.x - r.x, no.y - r.y); tg.yaw = (dr - dl) / (dr + dl);
+    let eL = { x: (e1.x + l.x) / 2, y: (e1.y + l.y) / 2 }, eR = { x: (e2.x + r.x) / 2, y: (e2.y + r.y) / 2 }; if (eL.x > eR.x) [eL, eR] = [eR, eL];
+    tg.eLx = eL.x; tg.eLy = eL.y; tg.eRx = eR.x; tg.eRy = eR.y; tg.vis = dl > dr ? -1 : 1;
     const k = still || !sm ? 1 : .55;
     sm = sm ? Object.fromEntries(Object.keys(tg).map(key => [key, lerp(sm[key], tg[key], k)])) : tg;
   } else if (++lost > 8) sm = null;
   if (sm) {
     const W = sm.W * .98 * S.scale;
-    ctx.save(); ctx.translate(sm.x, sm.y); ctx.rotate(sm.ang); ctx.translate(sm.yaw * W * .04, S.dy * W * .09); ctx.scale(1 - Math.min(.35, Math.abs(sm.yaw) * .45), 1);
+    drawTemples(W);
+    ctx.save(); ctx.translate(sm.x, sm.y); ctx.rotate(sm.ang); ctx.translate(sm.yaw * W * .04 + S.dx * W * .09, S.dy * W * .09); ctx.scale(1 - Math.min(.35, Math.abs(sm.yaw) * .45), 1);
     drawFrame(ctx, FRAMES[S.frame], COLORS[S.color], W, S.sun); ctx.restore();
   }
   const fs = Math.max(12, w * .026); ctx.font = `600 ${fs}px Sora, sans-serif`; ctx.fillStyle = 'rgba(255,255,255,.85)'; ctx.shadowColor = 'rgba(0,0,0,.5)'; ctx.shadowBlur = 6;
   ctx.fillText(`${LOJA} · provador virtual`, fs, h - fs * 1.2); ctx.shadowBlur = 0;
+}
+/* hastes laterais: aparecem do lado que fica visível quando a cabeça vira */
+function drawTemples(W) {
+  const vis = Math.min(1, Math.max(0, (Math.abs(sm.yaw) - .04) / .12)); if (vis <= 0) return;
+  const sx = 1 - Math.min(.35, Math.abs(sm.yaw) * .45), ca = Math.cos(sm.ang), sa = Math.sin(sm.ang);
+  const toScreen = (lx, ly) => { lx = lx * sx + sm.yaw * W * .04 + S.dx * W * .09; ly += S.dy * W * .09; return { x: sm.x + lx * ca - ly * sa, y: sm.y + lx * sa + ly * ca }; };
+  const f = FRAMES[S.frame], side = sm.yaw > 0 ? -1 : 1; // lado mais aberto para a câmera
+  const hinge = toScreen(side * W / 2 * .98, -W * .065), ear = side < 0 ? { x: sm.eLx, y: sm.eLy } : { x: sm.eRx, y: sm.eRy };
+  const end = { x: hinge.x + (ear.x - hinge.x) * 1.12, y: hinge.y + (ear.y - hinge.y) * 1.12 - W * .01 };
+  const col = f.img ? (f.tint || '#222') : (SHAPES[f.shape].metal && !COLORS[S.color].metal ? '#c4c7cc' : paint(ctx, COLORS[S.color], W));
+  ctx.save(); ctx.globalAlpha = vis; ctx.lineCap = 'round'; ctx.strokeStyle = col; ctx.shadowColor = 'rgba(0,0,0,.35)'; ctx.shadowBlur = W * .02; ctx.shadowOffsetY = W * .008;
+  ctx.lineWidth = W * (f.shape && SHAPES[f.shape].metal ? .014 : .028);
+  ctx.beginPath(); ctx.moveTo(hinge.x, hinge.y); ctx.quadraticCurveTo((hinge.x + end.x) / 2, Math.min(hinge.y, end.y) - W * .015, end.x, end.y); ctx.stroke(); ctx.restore();
 }
 function redrawStill() { if (mode === 'still' && curSrc) render(curSrc, lastLm, false, true); }
 
