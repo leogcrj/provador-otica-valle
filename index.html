@@ -56,7 +56,8 @@ h2 small{font:500 13px Inter;color:var(--mute)}
 .sws{display:flex;gap:10px;flex-wrap:wrap}
 .sw{width:44px;height:44px;border-radius:50%;border:3px solid var(--card);box-shadow:0 0 0 1px var(--line);cursor:pointer;padding:0}
 .sw[aria-pressed=true]{box-shadow:0 0 0 3px var(--acc)}
-.row{display:grid;grid-template-columns:5.5em minmax(0,1fr);align-items:center;gap:10px;font-size:14px;color:var(--mute)}
+.ed{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.row{display:grid;grid-template-columns:7em minmax(0,1fr);align-items:center;gap:10px;font-size:14px;color:var(--mute)}
 input[type=range]{width:100%;accent-color:var(--acc);height:32px}
 .tog{display:flex;align-items:center;gap:10px;font-size:15px;cursor:pointer}
 .tog input{width:22px;height:22px;accent-color:var(--acc)}
@@ -110,12 +111,23 @@ input[type=range]{width:100%;accent-color:var(--acc);height:32px}
       <label class="row">Altura<input type="range" id="dy" min="-1" max="1" step="0.02" value="0"></label>
       <label class="tog"><input type="checkbox" id="sun"> Lente solar</label>
     </div>
+    <div id="editBox" hidden style="display:grid;gap:8px">
+      <h2>Foto da armação <small>deixe na horizontal, de frente</small></h2>
+      <div class="ed">
+        <button class="btn" id="rot90">↻ Girar 90°</button>
+        <button class="btn" id="flipH">⇆ Espelhar</button>
+        <button class="btn" id="flipV">⇅ Virar de cabeça</button>
+        <button class="btn" id="delF">Remover foto</button>
+      </div>
+      <label class="row">Inclinação<input type="range" id="fine" min="-45" max="45" step="0.5" value="0"></label>
+      <label class="row">Limpar fundo<input type="range" id="tol" min="0" max="100" step="1" value="35"></label>
+    </div>
     <div class="acts">
       <label class="btn">Tirar foto<input type="file" accept="image/*" capture="user" id="inPhoto2"></label>
       <label class="btn">Enviar vídeo<input type="file" accept="video/*" capture="user" id="inVideo2"></label>
       <a class="btn wa" id="want" target="_blank" rel="noopener">Gostei desta, chamar no WhatsApp</a>
     </div>
-    <p class="note">Modelos de demonstração desenhados pelo sistema. Para testar com uma armação real, use “Adicionar” com uma foto de frente em fundo branco.</p>
+    <p class="note">Modelos de demonstração desenhados pelo sistema. Para testar com uma armação real, use “Adicionar” com uma foto de frente, num fundo liso e claro.</p>
   </section>
 </main>
 
@@ -252,30 +264,63 @@ function refresh() {
   sws.querySelectorAll('.sw').forEach(el => el.setAttribute('aria-pressed', +el.dataset.i === S.color));
   const f = FRAMES[S.frame]; $('#curName').textContent = f.img ? f.name : `${f.name} · ${f.ref}`; $('#curColor').textContent = f.img ? 'foto original' : COLORS[S.color].name;
   $('#want').href = waLink();
+  $('#editBox').hidden = !f.src;
+  if (f.src) { $('#fine').value = f.fine; $('#tol').value = Math.round((f.tol - 8) / .9); }
   redrawStill();
 }
 
-/* armação do cliente: remove fundo branco e recorta */
+/* armação do cliente: remove fundo, gira, espelha e recorta */
+const tolOf = v => 8 + v * .9; // distância de cor aceita como fundo
+function keyBg(src, tol) {
+  const c = document.createElement('canvas'); c.width = src.width; c.height = src.height;
+  const g = c.getContext('2d'); g.drawImage(src, 0, 0);
+  const d = g.getImageData(0, 0, c.width, c.height), p = d.data, W = c.width, H = c.height, soft = 22;
+  // cor do fundo = mediana das bordas da foto
+  const rs = [], gs = [], bs = [], push = (x, y) => { const i = (y * W + x) * 4; rs.push(p[i]); gs.push(p[i + 1]); bs.push(p[i + 2]); };
+  for (let x = 0; x < W; x += 3) { push(x, 0); push(x, H - 1); push(x, 2); push(x, H - 3); }
+  for (let y = 0; y < H; y += 3) { push(0, y); push(W - 1, y); push(2, y); push(W - 3, y); }
+  const med = a => a.sort((m, n) => m - n)[a.length >> 1], br = med(rs), bgc = med(gs), bb = med(bs);
+  for (let i = 0; i < p.length; i += 4) {
+    const dist = Math.max(Math.abs(p[i] - br), Math.abs(p[i + 1] - bgc), Math.abs(p[i + 2] - bb));
+    if (dist < tol) p[i + 3] = 0; else if (dist < tol + soft) p[i + 3] = Math.min(p[i + 3], (dist - tol) / soft * 255);
+  }
+  g.putImageData(d, 0, 0); return c;
+}
+function processFrame(f) {
+  if (f.keyTol !== f.tol) { f.keyed = keyBg(f.src, f.tol); f.keyTol = f.tol; }
+  const k = f.keyed, ang = (f.rot + f.fine) * Math.PI / 180, cs = Math.abs(Math.cos(ang)), sn = Math.abs(Math.sin(ang));
+  const c = document.createElement('canvas'); c.width = Math.ceil(k.width * cs + k.height * sn); c.height = Math.ceil(k.width * sn + k.height * cs);
+  const g = c.getContext('2d'); g.translate(c.width / 2, c.height / 2); g.scale(f.flipH ? -1 : 1, f.flipV ? -1 : 1); g.rotate(ang); g.drawImage(k, -k.width / 2, -k.height / 2);
+  const p = g.getImageData(0, 0, c.width, c.height).data; let x0 = c.width, y0 = c.height, x1 = 0, y1 = 0;
+  for (let i = 3; i < p.length; i += 4) if (p[i] > 40) { const q = (i - 3) / 4, x = q % c.width, y = q / c.width | 0; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+  if (x1 <= x0 || y1 <= y0) { x0 = y0 = 0; x1 = c.width; y1 = c.height; }
+  const o = document.createElement('canvas'); o.width = x1 - x0; o.height = y1 - y0;
+  o.getContext('2d').drawImage(c, x0, y0, o.width, o.height, 0, 0, o.width, o.height);
+  f.img = o;
+}
 function addFrame(file) {
   const img = new Image();
   img.onload = () => {
-    const k = Math.min(1, 900 / img.width), c = document.createElement('canvas'); c.width = img.width * k | 0; c.height = img.height * k | 0;
-    const g = c.getContext('2d'); g.drawImage(img, 0, 0, c.width, c.height);
-    const d = g.getImageData(0, 0, c.width, c.height), p = d.data; let x0 = c.width, y0 = c.height, x1 = 0, y1 = 0;
-    for (let i = 0; i < p.length; i += 4) {
-      const m = Math.min(p[i], p[i + 1], p[i + 2]);
-      if (m > 238) p[i + 3] = 0; else if (m > 210) p[i + 3] = Math.min(p[i + 3], (238 - m) / 28 * 255);
-      if (p[i + 3] > 40) { const q = i / 4, x = q % c.width, y = q / c.width | 0; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
-    }
-    g.putImageData(d, 0, 0);
-    const o = document.createElement('canvas'); o.width = Math.max(1, x1 - x0); o.height = Math.max(1, y1 - y0);
-    o.getContext('2d').drawImage(c, x0, y0, o.width, o.height, 0, 0, o.width, o.height);
-    FRAMES.push({ name: 'Sua armação ' + (FRAMES.length - BASE.length + 1), ref: 'foto', img: o });
-    S.frame = FRAMES.length - 1; buildRail(); refresh();
+    const k = Math.min(1, 900 / Math.max(img.width, img.height)), src = document.createElement('canvas');
+    src.width = img.width * k | 0; src.height = img.height * k | 0; src.getContext('2d').drawImage(img, 0, 0, src.width, src.height);
+    const n = FRAMES.filter(f => f.src).length + 1;
+    const f = { name: 'Sua armação ' + n, ref: 'foto', src, rot: 0, fine: 0, flipH: false, flipV: false, tol: tolOf(35) };
+    processFrame(f);
+    if (f.img.height > f.img.width * 1.1) { f.rot = 90; processFrame(f); } // foto em pé: deita sozinha
+    FRAMES.push(f); S.frame = FRAMES.length - 1; buildRail(); refresh();
     URL.revokeObjectURL(img.src);
   };
   img.src = URL.createObjectURL(file);
 }
+const cur = () => FRAMES[S.frame];
+let updPending = false;
+function upd() { if (updPending) return; updPending = true; requestAnimationFrame(() => { updPending = false; const f = cur(); if (!f.src) return; processFrame(f); thumbs(); redrawStill(); }); }
+$('#rot90').onclick = () => { const f = cur(); if (f.src) { f.rot = (f.rot + 90) % 360; upd(); } };
+$('#flipH').onclick = () => { const f = cur(); if (f.src) { f.flipH = !f.flipH; upd(); } };
+$('#flipV').onclick = () => { const f = cur(); if (f.src) { f.flipV = !f.flipV; upd(); } };
+$('#fine').oninput = e => { const f = cur(); if (f.src) { f.fine = +e.target.value; upd(); } };
+$('#tol').oninput = e => { const f = cur(); if (f.src) { f.tol = tolOf(+e.target.value); upd(); } };
+$('#delF').onclick = () => { const f = cur(); if (!f.src) return; FRAMES.splice(S.frame, 1); S.frame = 0; buildRail(); refresh(); };
 
 /* ---------- IA + render ---------- */
 let fm = null, ready = false, mode = 'idle', curSrc = null, curMirror = false, lastLm = null, sm = null, lost = 0, stream = null;
